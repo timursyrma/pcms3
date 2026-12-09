@@ -1,0 +1,10 @@
+name = "Example round"
+duration_ms = 7200000
+
+[[problems]]
+alias = "A"
+max_points = 500
+
+[[problems]]
+alias = "B"
+max_points = 1000

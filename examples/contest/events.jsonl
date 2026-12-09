@@ -1,0 +1,11 @@
+{"at_ms":300000,"type":"submitted","run":1,"party":"alice","problem":"A"}
+{"at_ms":301000,"type":"judged","run":1,"stage":"pretests","verdict":"wrong_answer","failed_test":2}
+{"at_ms":600000,"type":"submitted","run":2,"party":"alice","problem":"A"}
+{"at_ms":601000,"type":"judged","run":2,"stage":"pretests","verdict":"accepted"}
+{"at_ms":900000,"type":"submitted","run":3,"party":"bob","problem":"A"}
+{"at_ms":901000,"type":"judged","run":3,"stage":"pretests","verdict":"accepted"}
+{"at_ms":1800000,"type":"submitted","run":4,"party":"bob","problem":"B"}
+{"at_ms":1801000,"type":"judged","run":4,"stage":"pretests","verdict":"accepted"}
+{"at_ms":2400000,"type":"hacked","run":3,"by":"alice","successful":true}
+{"at_ms":7300000,"type":"judged","run":2,"stage":"system","verdict":"accepted"}
+{"at_ms":7300000,"type":"judged","run":4,"stage":"system","verdict":"accepted"}

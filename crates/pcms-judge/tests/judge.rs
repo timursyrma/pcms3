@@ -38,9 +38,11 @@ fn run_hack(target: &str, input: &str) -> HackOutcome {
     .unwrap()
 }
 
-/// The sandbox only sees `/usr`, so that is where a toolchain must live.
+/// The sandbox only sees `/usr`, so a toolchain must really live there: a
+/// `/usr/bin` entry that links somewhere else does not count.
 fn installed(tool: &str) -> bool {
-    Path::new("/usr/bin").join(tool).exists()
+    std::fs::canonicalize(Path::new("/usr/bin").join(tool))
+        .is_ok_and(|real| real.starts_with("/usr"))
 }
 
 #[test]

@@ -280,7 +280,12 @@ pub fn run(spec: &Spec<'_>) -> io::Result<Outcome> {
         None
     };
 
-    let termination = if wall_killed {
+    // Memory is checked first: a program that went over its memory limit
+    // gets that verdict however long it then took, which keeps the result
+    // independent of how fast the machine is.
+    let termination = if max_rss_bytes > limits.memory_bytes {
+        Termination::MemoryLimit
+    } else if wall_killed {
         if cpu_ms > limits.cpu_ms {
             Termination::TimeLimit
         } else {
@@ -288,8 +293,6 @@ pub fn run(spec: &Spec<'_>) -> io::Result<Outcome> {
         }
     } else if cpu_ms > limits.cpu_ms || signal == Some(libc::SIGXCPU) {
         Termination::TimeLimit
-    } else if max_rss_bytes > limits.memory_bytes {
-        Termination::MemoryLimit
     } else if signal == Some(libc::SIGXFSZ) {
         Termination::OutputLimit
     } else if let Some(signal) = signal {

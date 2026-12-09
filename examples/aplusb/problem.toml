@@ -1,5 +1,8 @@
 name = "A + B"
 time_limit_ms = 1000
-memory_limit_mb = 64
+memory_limit_mb = 256
 # The first two tests are pretests; all three run in system testing.
 pretests = 2
+checker = "check.cpp"
+validator = "validator.cpp"
+solution = "solution.cpp"

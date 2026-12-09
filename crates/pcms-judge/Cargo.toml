@@ -11,3 +11,6 @@ tempfile.workspace = true
 toml.workspace = true
 pcms-core.workspace = true
 pcms-sandbox.workspace = true
+
+[lints]
+workspace = true

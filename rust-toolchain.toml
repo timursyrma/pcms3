@@ -1,0 +1,5 @@
+# One pinned toolchain for local work and CI, so formatting and lint results
+# match. rust-analyzer is the language server editors use.
+[toolchain]
+channel = "1.99.1"
+components = ["rustfmt", "clippy", "rust-analyzer"]

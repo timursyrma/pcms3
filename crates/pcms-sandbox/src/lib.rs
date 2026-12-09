@@ -39,6 +39,10 @@ pub struct Limits {
     pub memory_bytes: u64,
     /// Largest file the command may write, including its stdout.
     pub output_bytes: u64,
+    /// Cap the address space at twice `memory_bytes` plus 256 MiB. Runtimes
+    /// that reserve far more virtual memory than they use (the JVM) need
+    /// this off; memory is then judged by peak resident set size alone.
+    pub limit_address_space: bool,
 }
 
 #[derive(Debug)]
@@ -54,6 +58,9 @@ pub struct Spec<'a> {
     pub stdout: &'a Path,
     /// Host file that receives stderr; discarded if absent.
     pub stderr: Option<&'a Path>,
+    /// Environment variables, on top of a fixed `PATH`. Nothing is
+    /// inherited from the host.
+    pub env: &'a [(String, String)],
     pub limits: Limits,
 }
 
@@ -152,6 +159,13 @@ pub fn run(spec: &Spec<'_>) -> io::Result<Outcome> {
         "/usr",
         "/usr",
     ]);
+    // Debian-family systems route /usr/bin/java and similar through here.
+    if Path::new("/etc/alternatives").is_dir() {
+        cmd.args(["--ro-bind", "/etc/alternatives", "/etc/alternatives"]);
+    }
+    for (name, value) in spec.env {
+        cmd.args(["--setenv", name, value]);
+    }
     // Reproduce the host's top-level layout, which is either symlinks into
     // /usr or real directories depending on the distribution.
     for dir in ["/bin", "/sbin", "/lib", "/lib64"] {
@@ -166,10 +180,12 @@ pub fn run(spec: &Spec<'_>) -> io::Result<Outcome> {
             Err(_) => {}
         }
     }
-    cmd.args(["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--bind"])
-        .arg(spec.workdir)
-        .args([BOX_DIR, "--chdir", BOX_DIR, "--"])
-        .args(spec.argv);
+    cmd.args([
+        "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--bind",
+    ])
+    .arg(spec.workdir)
+    .args([BOX_DIR, "--chdir", BOX_DIR, "--"])
+    .args(spec.argv);
 
     cmd.stdin(match spec.stdin {
         Some(path) => Stdio::from(File::open(path)?),
@@ -184,7 +200,11 @@ pub fn run(spec: &Spec<'_>) -> io::Result<Outcome> {
     // RLIMIT_CPU has one-second resolution, so allow up to the next full
     // second plus one; the exact limit is checked against measured usage.
     let cpu_secs = limits.cpu_ms.div_ceil(1000) + 1;
-    let address_space = limits.memory_bytes.saturating_mul(2).saturating_add(256 << 20);
+    let limit_address_space = limits.limit_address_space;
+    let address_space = limits
+        .memory_bytes
+        .saturating_mul(2)
+        .saturating_add(256 << 20);
     let stack = limits.memory_bytes;
     let file_size = limits.output_bytes;
     // SAFETY: the closure only calls fcntl and setrlimit, which are
@@ -196,7 +216,9 @@ pub fn run(spec: &Spec<'_>) -> io::Result<Outcome> {
                 return Err(io::Error::last_os_error());
             }
             set_rlimit(libc::RLIMIT_CPU as i32, cpu_secs)?;
-            set_rlimit(libc::RLIMIT_AS as i32, address_space)?;
+            if limit_address_space {
+                set_rlimit(libc::RLIMIT_AS as i32, address_space)?;
+            }
             set_rlimit(libc::RLIMIT_FSIZE as i32, file_size)?;
             set_rlimit(libc::RLIMIT_CORE as i32, 0)?;
             // Deep recursion is legitimate in contest solutions; failing to
@@ -218,7 +240,9 @@ pub fn run(spec: &Spec<'_>) -> io::Result<Outcome> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let result = wait4(pid).map(|(status, own_usage)| {
-            let usage = init_pid.and_then(|init| wait4(init).ok()).map(|(_, usage)| usage);
+            let usage = init_pid
+                .and_then(|init| wait4(init).ok())
+                .map(|(_, usage)| usage);
             (status, usage.unwrap_or(own_usage))
         });
         let _ = tx.send(result);
@@ -257,7 +281,11 @@ pub fn run(spec: &Spec<'_>) -> io::Result<Outcome> {
     };
 
     let termination = if wall_killed {
-        if cpu_ms > limits.cpu_ms { Termination::TimeLimit } else { Termination::WallLimit }
+        if cpu_ms > limits.cpu_ms {
+            Termination::TimeLimit
+        } else {
+            Termination::WallLimit
+        }
     } else if cpu_ms > limits.cpu_ms || signal == Some(libc::SIGXCPU) {
         Termination::TimeLimit
     } else if max_rss_bytes > limits.memory_bytes {
@@ -270,7 +298,12 @@ pub fn run(spec: &Spec<'_>) -> io::Result<Outcome> {
         Termination::Exited(libc::WEXITSTATUS(status))
     };
 
-    Ok(Outcome { termination, cpu_ms, wall_ms, max_rss_bytes })
+    Ok(Outcome {
+        termination,
+        cpu_ms,
+        wall_ms,
+        max_rss_bytes,
+    })
 }
 
 #[cfg(test)]
@@ -278,10 +311,20 @@ mod tests {
     use super::*;
 
     fn limits() -> Limits {
-        Limits { cpu_ms: 1000, wall_ms: 3000, memory_bytes: 256 << 20, output_bytes: 1 << 20 }
+        Limits {
+            cpu_ms: 1000,
+            wall_ms: 3000,
+            memory_bytes: 256 << 20,
+            output_bytes: 1 << 20,
+            limit_address_space: true,
+        }
     }
 
     fn sh(script: &str, limits: Limits) -> (Outcome, String) {
+        sh_env(script, limits, &[])
+    }
+
+    fn sh_env(script: &str, limits: Limits, env: &[(String, String)]) -> (Outcome, String) {
         let dir = tempfile::tempdir().unwrap();
         let stdout = dir.path().join("stdout");
         let argv = ["sh".to_string(), "-c".to_string(), script.to_string()];
@@ -291,10 +334,34 @@ mod tests {
             stdin: None,
             stdout: &stdout,
             stderr: None,
+            env,
             limits,
         })
         .unwrap();
-        (outcome, std::fs::read_to_string(&stdout).unwrap_or_default())
+        (
+            outcome,
+            std::fs::read_to_string(&stdout).unwrap_or_default(),
+        )
+    }
+
+    #[test]
+    fn environment_is_only_what_was_asked_for() {
+        let env = [("PCMS_TEST".to_string(), "yes".to_string())];
+        let (_, out) = sh_env("echo $PCMS_TEST-$HOME-$PATH", limits(), &env);
+        assert_eq!(out, "yes--/usr/bin:/bin\n");
+    }
+
+    #[test]
+    fn address_space_cap_is_optional() {
+        // Reserving 4 GiB of address space without touching it.
+        let script =
+            "python3 -c 'import mmap; mmap.mmap(-1, 4 << 30); print(1)' 2>/dev/null || echo 0";
+        assert_eq!(sh(script, limits()).1, "0\n");
+        let uncapped = Limits {
+            limit_address_space: false,
+            ..limits()
+        };
+        assert_eq!(sh(script, uncapped).1, "1\n");
     }
 
     #[test]
@@ -306,7 +373,10 @@ mod tests {
 
     #[test]
     fn workdir_is_writable_and_the_rest_is_not() {
-        let (outcome, out) = sh("pwd; touch here && echo rw; touch /usr/x 2>/dev/null || echo ro", limits());
+        let (outcome, out) = sh(
+            "pwd; touch here && echo rw; touch /usr/x 2>/dev/null || echo ro",
+            limits(),
+        );
         assert_eq!(outcome.termination, Termination::Exited(0));
         assert_eq!(out, "/box\nrw\nro\n");
     }
@@ -314,7 +384,9 @@ mod tests {
     #[test]
     fn has_no_network_and_cannot_see_the_home_directory() {
         let home = std::env::var("HOME").unwrap();
-        let script = format!("ls /sys/class/net 2>/dev/null | grep -vx lo | wc -l; ls {home} 2>/dev/null | wc -l");
+        let script = format!(
+            "ls /sys/class/net 2>/dev/null | grep -vx lo | wc -l; ls {home} 2>/dev/null | wc -l"
+        );
         let (_, out) = sh(&script, limits());
         assert_eq!(out, "0\n0\n");
     }
@@ -327,7 +399,13 @@ mod tests {
 
     #[test]
     fn wall_limit() {
-        let (outcome, _) = sh("sleep 30", Limits { wall_ms: 500, ..limits() });
+        let (outcome, _) = sh(
+            "sleep 30",
+            Limits {
+                wall_ms: 500,
+                ..limits()
+            },
+        );
         assert_eq!(outcome.termination, Termination::WallLimit);
         assert!(outcome.wall_ms < 3000);
     }

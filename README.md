@@ -6,40 +6,83 @@ work from the command line; there is no server, database or web client yet.
 
 ## Try it
 
-Needs Linux, Rust, `bwrap` (bubblewrap), `g++` and `python3`.
+Needs Linux, Rust, `bwrap` (bubblewrap), `g++` and `python3`. Java and Go solutions also need
+`javac` and `go`.
 
 ```
 cargo test --workspace
 cargo run --bin pcms -- judge examples/aplusb examples/solutions/overflow.cpp --stage pretests
 cargo run --bin pcms -- judge examples/aplusb examples/solutions/overflow.cpp
+cargo run --bin pcms -- hack examples/aplusb examples/solutions/overflow.cpp examples/hacks/overflow.txt
 cargo run --bin pcms -- standings examples/contest/contest.toml examples/contest/events.jsonl
 ```
 
-`overflow.cpp` passes the two pretests and fails system test 3. `examples/solutions/` has one
-solution per verdict.
+`overflow.cpp` passes the two pretests, fails system test 3, and is broken by the hack input.
+`examples/solutions/` has one solution per verdict.
 
 ## What works today
 
 ### `pcms judge <problem> <source> [--stage pretests|system] [--json]`
 
 Compiles the source, runs it on each test inside the sandbox, and stops at the first failure.
-It prints CPU time and peak memory per test. The exit code is 0 for accepted, 1 for any other
-verdict and 2 for an error in the judge itself.
+It prints CPU time, peak memory and the checker's comment per test. The exit code is 0 for
+accepted, 1 for any other verdict and 2 for an error in the judge itself.
 
-- **Languages:** C++ (`.cpp`, `g++ -O2 -std=c++20`) and Python (`.py`), chosen by file extension.
+- **Languages:** C, C++, Python, Java and Go, chosen by file extension. `pcms languages` lists
+  them. Java sources must define `class Main`.
 - **Verdicts:** accepted, wrong answer, time limit, idleness limit, memory limit, output limit,
   runtime error, compilation error.
-- **Output check:** whitespace-separated tokens must match exactly. There are no custom checkers
-  yet.
+- **Checkers:** a `testlib.h` checker if the problem names one; otherwise whitespace-separated
+  tokens must match exactly.
 
 A problem package is a directory:
 
 ```
-problem.toml          name, time_limit_ms, memory_limit_mb, pretests
+problem.toml          name, time_limit_ms, memory_limit_mb, and the optional keys below
 tests/01  tests/01.a  input and expected answer, in file-name order
+files/                optional headers for the checker and validator
 ```
 
-`pretests = N` makes the first N tests the pretests; without it every test is a pretest.
+| Key in `problem.toml` | Meaning |
+|---|---|
+| `pretests = N` | The first N tests are the pretests. Without it every test is a pretest. |
+| `checker = "check.cpp"` | `testlib.h` checker source. |
+| `validator = "validator.cpp"` | `testlib.h` validator source; checks hack inputs. |
+| `solution = "solution.cpp"` | Reference solution; needed for hacks. |
+
+A bundled `testlib.h` is used unless the package has its own in `files/`.
+
+### `pcms hack <problem> <target-source> <input> [--json]`
+
+Runs a hack input against a solution:
+
+1. The validator checks the input. A rejected input is reported as invalid and is not a hack
+   attempt. A problem without a validator accepts any input up to 256 KiB.
+2. The reference solution produces the expected answer.
+3. The target runs on the input and is checked like on any other test.
+
+The hack is successful if the target does not get accepted. The exit code is 0 for a successful
+hack, 1 for an unsuccessful one, 3 for an invalid input and 2 for an error.
+
+### `pcms import-polygon <package> <out-dir>`
+
+Converts a Polygon package (a directory or a `.zip`) into a problem package: tests, checker,
+first validator, main solution, limits and name. If the package has a `pretests` testset, those
+tests come first and become the pretests.
+
+- The package must contain its tests and answers, which is Polygon's "full" package.
+- Interactive problems and problems that use named input or output files are refused.
+- Test groups, points and statements are not imported.
+
+This is tested against `examples/polygon/aplusb`, which was written by hand to the Polygon
+layout. It has not been tried on a package exported from Polygon itself.
+
+### `pcms languages` and `--languages <file>`
+
+The built-in table is [`crates/pcms-judge/languages.toml`](crates/pcms-judge/languages.toml).
+`--languages <file>` on any command replaces it with your own file in the same format: per
+language an id, file extensions, the compile and run commands, environment variables, and whether
+to cap the address space.
 
 ### `pcms standings <contest.toml> <events.jsonl> [--json]`
 
@@ -66,16 +109,33 @@ Scoring rules (the numbers can be changed per contest under `[rules]`):
 - A successful hack is worth 100; an unsuccessful one costs 50.
 - Runs submitted after the contest ends do not affect standings.
 
-A rejudge is another `judged` event for the same run and stage; the latest one wins.
+A rejudge is another `judged` event for the same run and stage; the latest one wins. A
+`judge_error` verdict puts the run back to waiting.
+
+### Recording to an event log
+
+`judge` and `hack` can append their result to a log, which `standings` then reads:
+
+```
+pcms judge aplusb bob.cpp --stage pretests --log events.jsonl --run 1 --at-ms 600000 --party bob --problem A
+pcms hack  aplusb bob.cpp hack.txt         --log events.jsonl --run 1 --at-ms 1200000 --by alice
+pcms standings contest.toml events.jsonl
+```
+
+`--party` and `--problem` also record the submission itself. An invalid hack input records
+nothing.
 
 ### Known limitations
 
 - **Memory limit is loose.** It is judged by peak resident memory, and the hard stop is at twice
-  the limit plus 256 MiB.
+  the limit plus 256 MiB. Java and Go have no hard stop at all, because their runtimes reserve
+  more address space than they use.
 - **Limits are per process.** A solution that forks is not limited as a whole, the number of
   processes is not capped, and there is no seccomp filter.
-- **Hacks are scored but not run.** Nothing yet executes a hack's input against the target run.
-- **`judge` and `standings` are not connected.** Judging does not append to an event log.
+- **Hacks are not restricted.** Nothing checks that the hacker has locked the problem or that
+  the target passed pretests, and a successful hack's input is not added to the system tests.
+- **Nothing is cached.** The checker is recompiled for every `judge` and `hack` call, which
+  takes a few seconds.
 
 Do not use the sandbox for hostile code yet.
 
@@ -123,9 +183,11 @@ The full design, including the ideas PCMS3 inherits from PCMS2 and what is built
 |---|---|
 | `crates/pcms-core/` | Verdicts, the contest event log, Codeforces-style scoring |
 | `crates/pcms-sandbox/` | Runs one command under bubblewrap with time, memory and output limits |
-| `crates/pcms-judge/` | Problem packages, compiling, running tests, comparing output |
+| `crates/pcms-judge/` | Problem packages, languages, checkers, running tests, hacks |
+| `crates/pcms-polygon/` | Polygon package import |
 | `crates/pcms-cli/` | The `pcms` command |
-| `examples/` | A sample problem, solutions for each verdict, a sample contest and event log |
+| `examples/` | Sample problems, solutions for each verdict, hack inputs, a Polygon-layout package, a contest and event log |
+| `third_party/testlib/` | `testlib.h` by Mike Mirzayanov, MIT licence, unmodified |
 | `docs/DESIGN.md` | Design document |
 
 ## Status
@@ -134,8 +196,11 @@ The full design, including the ideas PCMS3 inherits from PCMS2 and what is built
 - [x] Write `docs/DESIGN.md`
 - [x] Rust workspace
 - [x] Local slice: judge a source file in the sandbox, compute standings from an event log
+- [x] `testlib.h` checkers and validators
+- [x] C, Java and Go; languages in a config file
+- [x] Hacks: validate, run against the target, record
+- [x] Polygon package import
 - [ ] cgroup-based limits in the sandbox
 - [ ] PostgreSQL event log and job queue; server with submit and standings endpoints
 - [ ] Invoker as a separate process
-- [ ] Hacks end to end
 - [ ] Web client

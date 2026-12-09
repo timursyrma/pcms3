@@ -1,0 +1,55 @@
+# Built-in languages. Pass `--languages <file>` to `pcms` to replace this
+# table with your own.
+#
+# Each language is chosen by source file extension. The source is copied to
+# `source`, `compile` (if any) runs once, and `run` runs once per test, all
+# inside the sandbox with the work directory as the current directory.
+#
+# `{memory_mb}` in `run` is replaced by the problem's memory limit.
+# `limit_address_space = false` is for runtimes that reserve much more
+# virtual memory than they use.
+
+[[language]]
+id = "c"
+name = "C17 (gcc)"
+extensions = ["c"]
+source = "solution.c"
+compile = ["gcc", "-O2", "-std=c17", "-o", "solution", "solution.c", "-lm"]
+run = ["./solution"]
+
+[[language]]
+id = "cpp"
+name = "C++20 (g++)"
+extensions = ["cpp", "cc", "cxx"]
+source = "solution.cpp"
+compile = ["g++", "-O2", "-std=c++20", "-o", "solution", "solution.cpp"]
+run = ["./solution"]
+
+[[language]]
+id = "python"
+name = "Python 3"
+extensions = ["py"]
+source = "solution.py"
+run = ["python3", "solution.py"]
+
+[[language]]
+id = "java"
+name = "Java (class Main)"
+extensions = ["java"]
+source = "Main.java"
+compile = ["javac", "-encoding", "UTF-8", "Main.java"]
+run = ["java", "-Xmx{memory_mb}m", "-Xss64m", "-XX:+UseSerialGC", "Main"]
+limit_address_space = false
+
+[[language]]
+id = "go"
+name = "Go"
+extensions = ["go"]
+source = "solution.go"
+compile = ["go", "build", "-o", "solution", "solution.go"]
+run = ["./solution"]
+limit_address_space = false
+
+[language.env]
+GOCACHE = "/tmp/go-cache"
+GOPATH = "/tmp/go"

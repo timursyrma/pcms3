@@ -128,10 +128,6 @@ The full design, including the ideas PCMS3 inherits from PCMS2 and what is built
 | `examples/` | A sample problem, solutions for each verdict, a sample contest and event log |
 | `docs/DESIGN.md` | Design document |
 
-## License
-
-Not decided yet.
-
 ## Status
 
 - [x] Choose stack, first use case and first scoring model

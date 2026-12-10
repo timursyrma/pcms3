@@ -56,8 +56,10 @@ Consequences:
   the jury view and a frozen view are the same function over different prefixes or filters.
 - **Replays, resolvers and audits** read the same log.
 
-**Built:** `pcms-core` defines the events (`event.rs`) and the fold (`scoring.rs`). The log is a
-JSON-lines file for now.
+A `judged` event with a judge-error verdict puts the run back to waiting at that stage.
+
+**Built:** `pcms-core` defines the events (`event.rs`), the fold (`scoring.rs`), and reading and
+appending the log (`log.rs`). The log is a JSON-lines file for now.
 
 ## 4. Scoring
 
@@ -76,21 +78,32 @@ A scoring model is a function from (contest definition, event log) to standings 
 
 All five numbers are per-contest settings.
 
-Not built: locking a problem before hacking, running a hack's input against the target (the
-`hacked` event is recorded but nothing produces it yet), room assignment, rating changes.
+**Built:** hacks. The validator checks the input, the reference solution produces the answer,
+and the target runs and is checked like on any other test. An invalid input is not an attempt and
+leaves no event.
+
+Not built: locking a problem before hacking, checking that the target passed pretests, adding a
+successful hack's input to the system tests, room assignment, rating changes.
 
 ## 5. Judging
 
-**Built:** `pcms-judge` compiles a source file, runs it on each test of the requested stage in
-the sandbox, compares output token by token, and stops at the first failure. Pretests are a
-prefix of the test list. Languages are a fixed table (C++ and Python).
+**Built:**
+
+- `pcms-judge` compiles a source file, runs it on each test of the requested stage in the
+  sandbox, checks the output, and stops at the first failure. Pretests are a prefix of the test
+  list.
+- **Languages** come from a TOML table: compile and run commands, environment, and whether to
+  cap the address space. C, C++, Python, Java and Go are built in.
+- **Checkers and validators** are `testlib.h` programs named by the problem. They are compiled
+  and run in the sandbox like any other program, and get private copies of the files they read.
+  A problem without a checker compares tokens.
+- **Polygon import** (`pcms-polygon`) reads `problem.xml` and copies tests, checker, validator,
+  main solution, limits and name. Paths from the descriptor are confined to the package.
 
 Proposed:
 
-- **Checkers and interactors** written against `testlib.h`, run in the sandbox like any other
-  untrusted program. Compiling them to WebAssembly is an option to evaluate, not a decision.
-- **Problem packages** importable from Polygon. The current package (a `problem.toml` plus
-  `tests/NN` and `tests/NN.a`) is deliberately minimal.
+- **Interactors**, and test groups with points for IOI-style problems.
+- **Caching** of compiled checkers and reference solutions, keyed by content hash.
 - **Parallel tests** within a run, with the scoring policy deciding when to stop.
 - **Toolchains pinned with Nix**, recorded on every `judged` event so a rejudge years later uses
   the same compiler.
@@ -106,7 +119,8 @@ Known gaps:
 - CPU time and memory are limited per process, not per process tree, and the number of processes
   is not limited.
 - Memory is judged by peak resident set size. The address-space rlimit is only a backstop set at
-  twice the limit plus 256 MiB, so a program can use that much before it is stopped.
+  twice the limit plus 256 MiB, so a program can use that much before it is stopped. Java and Go
+  run without that backstop.
 - No seccomp filter.
 
 Proposed: move accounting and limits to a cgroup v2 per run (memory, CPU and process count for
@@ -136,9 +150,9 @@ read a contest.
 ## 8. Build order
 
 1. Domain model, scoring, sandbox, local judging, CLI. **Built.**
-2. cgroup-based limits in the sandbox.
-3. PostgreSQL event log and job queue; server with submit and standings endpoints.
-4. Invoker as a separate process.
-5. Hacks end to end.
+2. `testlib.h` checkers, configurable languages, hacks, Polygon import. **Built.**
+3. cgroup-based limits in the sandbox.
+4. PostgreSQL event log and job queue; server with submit and standings endpoints.
+5. Invoker as a separate process.
 6. Web client.
-7. Polygon import and `testlib.h` checkers.
+7. Hack rules: locking, eligibility, adding hack inputs to system tests.

@@ -178,7 +178,11 @@ pub fn standings(contest: &Contest, events: &[Event]) -> Vec<Row> {
 
     for event in events {
         match &event.kind {
-            EventKind::Submitted { run, party, problem } => {
+            EventKind::Submitted {
+                run,
+                party,
+                problem,
+            } => {
                 if event.at_ms >= contest.duration_ms || runs.contains_key(run) {
                     continue;
                 }
@@ -196,15 +200,29 @@ pub fn standings(contest: &Contest, events: &[Event]) -> Vec<Row> {
                 );
                 by_party.entry(party.clone()).or_insert_with(empty_party)[idx].push(*run);
             }
-            EventKind::Judged { run, stage, verdict, failed_test } => {
+            EventKind::Judged {
+                run,
+                stage,
+                verdict,
+                failed_test,
+            } => {
                 if let Some(state) = runs.get_mut(run) {
+                    // A judge error says nothing about the run: it is back
+                    // to waiting for a verdict at that stage.
+                    let failed = *verdict == Verdict::JudgeError;
                     match stage {
-                        Stage::Pretests => state.pretests = Some((*verdict, *failed_test)),
-                        Stage::System => state.system = Some(*verdict),
+                        Stage::Pretests => {
+                            state.pretests = (!failed).then_some((*verdict, *failed_test));
+                        }
+                        Stage::System => state.system = (!failed).then_some(*verdict),
                     }
                 }
             }
-            EventKind::Hacked { run, by, successful } => {
+            EventKind::Hacked {
+                run,
+                by,
+                successful,
+            } => {
                 if event.at_ms >= contest.duration_ms {
                     continue;
                 }
@@ -267,8 +285,14 @@ mod tests {
             name: "test".into(),
             duration_ms: 2 * 60 * 60 * 1000,
             problems: vec![
-                ProblemSpec { alias: "A".into(), max_points: 500 },
-                ProblemSpec { alias: "B".into(), max_points: 1000 },
+                ProblemSpec {
+                    alias: "A".into(),
+                    max_points: 500,
+                },
+                ProblemSpec {
+                    alias: "B".into(),
+                    max_points: 1000,
+                },
             ],
             rules: Rules::default(),
         }
@@ -279,16 +303,35 @@ mod tests {
     fn submit(at_min: u64, run: RunId, party: &str, problem: &str) -> Event {
         Event {
             at_ms: at_min * MIN,
-            kind: EventKind::Submitted { run, party: party.into(), problem: problem.into() },
+            kind: EventKind::Submitted {
+                run,
+                party: party.into(),
+                problem: problem.into(),
+            },
         }
     }
 
     fn judged(run: RunId, stage: Stage, verdict: Verdict, failed_test: Option<u32>) -> Event {
-        Event { at_ms: 0, kind: EventKind::Judged { run, stage, verdict, failed_test } }
+        Event {
+            at_ms: 0,
+            kind: EventKind::Judged {
+                run,
+                stage,
+                verdict,
+                failed_test,
+            },
+        }
     }
 
     fn hack(at_min: u64, run: RunId, by: &str, successful: bool) -> Event {
-        Event { at_ms: at_min * MIN, kind: EventKind::Hacked { run, by: by.into(), successful } }
+        Event {
+            at_ms: at_min * MIN,
+            kind: EventKind::Hacked {
+                run,
+                by: by.into(),
+                successful,
+            },
+        }
     }
 
     fn row<'a>(rows: &'a [Row], party: &str) -> &'a Row {
@@ -407,6 +450,26 @@ mod tests {
         assert_eq!(row(&rows, "bob").total, 480);
         assert_eq!(row(&rows, "carol").rank, 3);
         assert_eq!(row(&rows, "carol").cells[0].state, CellState::Pending);
+    }
+
+    #[test]
+    fn judge_error_leaves_the_run_pending() {
+        let mut events = vec![
+            submit(10, 1, "alice", "A"),
+            judged(1, Stage::Pretests, Verdict::JudgeError, None),
+        ];
+        let rows = standings(&contest(), &events);
+        assert_eq!(row(&rows, "alice").cells[0].state, CellState::Pending);
+        assert_eq!(row(&rows, "alice").cells[0].penalised_attempts, 0);
+
+        events.push(judged(1, Stage::Pretests, Verdict::Accepted, None));
+        events.push(judged(1, Stage::System, Verdict::JudgeError, None));
+        let rows = standings(&contest(), &events);
+        assert_eq!(
+            row(&rows, "alice").cells[0].state,
+            CellState::PretestsPassed
+        );
+        assert_eq!(row(&rows, "alice").total, 480);
     }
 
     #[test]

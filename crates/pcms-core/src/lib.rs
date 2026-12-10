@@ -2,6 +2,7 @@
 //! scoring as a pure function over that log.
 
 pub mod event;
+pub mod log;
 pub mod scoring;
 pub mod verdict;
 

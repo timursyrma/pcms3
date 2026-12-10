@@ -11,7 +11,11 @@ serde_json.workspace = true
 toml.workspace = true
 pcms-core.workspace = true
 pcms-judge.workspace = true
+pcms-polygon.workspace = true
 
 [[bin]]
 name = "pcms"
 path = "src/main.rs"
+
+[lints]
+workspace = true
